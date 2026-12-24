@@ -1,0 +1,80 @@
+name: full-pipeline
+
+# Runs every offline check for all skills, commands and the engine in one pass:
+# skill lint -> routing -> index -> doc counts -> engine self-tests -> mock hunt
+# -> eval harness. No live targets are touched.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  skills:
+    name: Skills (lint, routing, index, doc counts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/lint_skills.py
+      - run: python3 engine/skill_map.py
+      - run: python3 scripts/gen_skill_index.py --check
+      - run: python3 scripts/check_doc_counts.py
+      - run: python3 scripts/test_scan_identifiers.py
+      - run: python3 scripts/test_triage.py
+
+  engine:
+    name: Engine + mock hunt (Python ${{ matrix.python }})
+    needs: skills
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Engine self-tests
+        run: |
+          python engine/agent.py
+          python engine/recon.py
+          python engine/scope.py --selftest
+          python engine/state.py
+          python engine/memory.py
+      - name: Mock end-to-end hunt (scope -> recon -> hunt -> report)
+        run: |
+          scratch="$(mktemp -d)"
+          BUGHUNTER_MEMORY_DIR="$scratch/memory" python engine/engine.py \
+            --scope engine/engagement.example.json --base "$scratch" --mock --hunt
+          test -s "$scratch/.mock/demo-local/arsenal.md"
+          test -s "$scratch/.mock/demo-local/report.md"
+          python scripts/cbh.py --help
+      - name: Unit tests
+        env:
+          PYTHONPATH: ".:engine"
+        run: |
+          python -m unittest discover -s engine
+          python -m unittest discover -s tests
+
+  eval:
+    name: Eval harness sanity
+    needs: skills
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m py_compile eval/*.py
+      - run: python3 eval/oracle_portswigger.py
+      - run: python3 eval/test_harness.py
