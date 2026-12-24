@@ -62,3 +62,20 @@ come from the network side:
 - **Per Mac, going forward**: LuLu or Little Snitch (log of every outbound
   connection per app), plus a weekly cron/launchd run of `device_audit.py --json`
   appended to a log file to build your own history.
+
+## Network side: UniFi (UDM) audit
+
+`scripts/unifi_audit.py` reads clients, port forwards and firewall rules through the
+local UniFi API (read-only API key, UniFi Network 9+) and flags clients outside your
+subnets, new unnamed devices, duplicate hostnames, port forwards and broad allow
+rules. `--scan` additionally runs nmap against your subnets for exposed SSH/RDP/VNC/SMB.
+
+```bash
+export UNIFI_HOST=192.168.1.1
+export UNIFI_API_KEY=...   # keep local, never commit or paste
+python3 scripts/unifi_audit.py --lan 192.168.1.0/24,192.168.2.0/24 --scan
+```
+
+Run it from a machine inside the LAN, only on networks you own or are authorised to
+audit. In an office, inform staff and involve the works council / data protection
+officer first; the script reads metadata only, no content.
